@@ -87,6 +87,7 @@ export default function App() {
   const [confirmMsg, setConfirmMsg] = useState(null) // { ok: bool, text: string } — "Confirm my picks" button result
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
 
   const [league, setLeague] = useState(null)
   const [members, setMembers] = useState([])
@@ -264,7 +265,11 @@ export default function App() {
 
   useEffect(() => { if (league) loadLeagueData(league) }, [league, loadLeagueData])
 
-  async function refresh() { await loadLeagueData(league) }
+  async function refresh() {
+    setRefreshing(true)
+    await loadLeagueData(league)
+    setRefreshing(false)
+  }
 
   // ---------- picks ----------
   async function submitPick(fixtureId, pick) {
@@ -847,7 +852,9 @@ export default function App() {
             <div className="mono" style={{ fontSize: 10, color: 'var(--muted)', textTransform: 'uppercase' }}>Code</div>
             <div className="mono" style={{ fontWeight: 700, color: 'var(--gold)', letterSpacing: 2 }}>{league.code}</div>
           </div>
-          <button onClick={refresh} style={{ background: 'none', border: 'none', color: 'var(--muted)', marginLeft: 12 }}><RefreshCw size={16} /></button>
+          <button onClick={refresh} disabled={refreshing} title="Refresh" style={{ background: 'none', border: 'none', color: 'var(--muted)', marginLeft: 12, cursor: refreshing ? 'default' : 'pointer', opacity: refreshing ? 0.6 : 1 }}>
+            <RefreshCw size={16} className={refreshing ? 'spin' : ''} />
+          </button>
         </div>
         <div style={{ maxWidth: 480, margin: '4px auto 0', display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', columnGap: 8, rowGap: 2 }}>
           <button onClick={switchPlayer} className="mono" style={{ background: 'none', border: 'none', color: 'var(--muted)', fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.5, padding: 0 }} title="Sign out / switch player">

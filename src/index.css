@@ -55,6 +55,13 @@ input:focus, select:focus {
 }
 input::placeholder { color: var(--muted2); }
 
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+.spin {
+  animation: spin 0.8s linear infinite;
+}
+
 /* The dropdown a <select> opens is drawn by the browser/OS, not the page —
    Chrome on Windows, in particular, keeps its own white popup background
    no matter what we set here, while still applying our text color on top
