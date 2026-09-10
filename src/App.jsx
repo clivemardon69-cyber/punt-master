@@ -899,7 +899,7 @@ export default function App() {
               borderRadius: 3, border: 'none', background: tab === t ? 'var(--gold)' : 'transparent',
               color: tab === t ? 'var(--bg)' : 'var(--muted)'
             }}>
-              {t === 'picks' ? 'Gameweek' : t === 'table' ? 'Standings' : t === 'stats' ? 'Stats' : 'Admin'}
+              {t === 'picks' ? 'Gameweek' : t === 'table' ? 'League' : t === 'stats' ? 'Stats' : 'Admin'}
             </button>
           ))}
         </div>
@@ -1285,7 +1285,9 @@ export default function App() {
             </div>
 
             <div style={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 3, padding: 16 }}>
-              <div className="mono" style={{ fontSize: 10, textTransform: 'uppercase', color: 'var(--muted)', marginBottom: 12 }}>Add fixture</div>
+              <div className="mono" style={{ fontSize: 10, textTransform: 'uppercase', color: 'var(--muted)', marginBottom: 12 }}>
+                Add fixture <span style={{ color: 'var(--gold)' }}>— Gameweek {gameweek?.number ?? '—'}</span>
+              </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
                 <select value={fxHome} onChange={e => setFxHome(e.target.value)}>
                   <option value="">Please pick a team</option>
