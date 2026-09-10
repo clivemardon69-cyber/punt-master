@@ -55,6 +55,16 @@ input:focus, select:focus {
 }
 input::placeholder { color: var(--muted2); }
 
+/* The dropdown a <select> opens is drawn by the browser/OS, not the page,
+   so it ignores most of our styling — but it does normally respect an
+   option's own background/color, and without this every option here
+   inherits the page's light text color onto the browser's default white
+   list, making everything but the highlighted row nearly unreadable. */
+option {
+  background: var(--panel);
+  color: var(--text);
+}
+
 .btn-gold {
   background: var(--gold);
   color: var(--bg);
