@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { Trophy, Users, Plus, LogIn, RefreshCw, Stamp, Trash2, UserMinus, ChevronLeft, ChevronRight, ChevronDown, Target, Award, Check, Pencil } from 'lucide-react'
+import { Trophy, Users, Plus, LogIn, RefreshCw, Stamp, Trash2, UserMinus, ChevronLeft, ChevronDown, Award, Check, Pencil } from 'lucide-react'
 import { supabase } from './supabaseClient'
 import AdBoard from './AdBoard'
 import BigScreen from './BigScreen'
@@ -908,52 +908,40 @@ export default function App() {
           <>
           {error && <p style={{ color: 'var(--red)', fontSize: 12, marginBottom: 12 }}>{error}</p>}
 
-          {(myForm.streak >= 2 || myForm.accuracy !== null || !!myForm.profile) && (
-            <button
-              onClick={() => setTab('stats')}
-              style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-                marginBottom: 16, background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 3,
-                padding: '10px 12px', color: 'var(--text)', cursor: 'pointer', textAlign: 'left',
-              }}
-            >
-              <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--muted)' }}>
-                <Target size={13} style={{ color: 'var(--data)', flexShrink: 0 }} />
-                Your stats{myForm.accuracy !== null ? ` — ${myForm.accuracy}% accuracy` : ''}{myForm.streak >= 2 ? `, ${myForm.streak}-pick streak` : ''}
-              </span>
-              <ChevronRight size={14} style={{ color: 'var(--muted)', flexShrink: 0 }} />
-            </button>
-          )}
-
-          {gameweeks.length > 0 && (
-            <select
-              value={viewedGw?.number ?? ''}
-              onChange={e => {
-                const n = Number(e.target.value)
-                setViewedGwNumber(n === gameweek?.number ? null : n)
-                setConfirmMsg(null)
-              }}
-              style={{ marginBottom: 16 }}
-            >
-              {gameweeks.map(g => (
-                <option key={g.id} value={g.number}>
-                  Gameweek {g.number}{g.id === gameweek?.id ? ' (current)' : ''}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {viewedFixtures.length === 0 ? (
+          {gameweeks.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--muted)', fontSize: 14 }}>
               No fixtures loaded yet.<br/>Ask your league admin to add this gameweek's matches.
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {viewedFixtures.map((f, i) => {
+            <div style={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 3, overflow: 'hidden' }}>
+              <select
+                value={viewedGw?.number ?? ''}
+                onChange={e => {
+                  const n = Number(e.target.value)
+                  setViewedGwNumber(n === gameweek?.number ? null : n)
+                  setConfirmMsg(null)
+                }}
+                style={{
+                  width: '100%', background: 'transparent', border: 'none', borderRadius: 0,
+                  borderBottom: '1px solid var(--border)', padding: '12px 16px', color: 'var(--text)', fontWeight: 700,
+                }}
+              >
+                {gameweeks.map(g => (
+                  <option key={g.id} value={g.number}>
+                    Gameweek {g.number}{g.id === gameweek?.id ? ' (current)' : ''}
+                  </option>
+                ))}
+              </select>
+
+              {viewedFixtures.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--muted)', fontSize: 13 }}>
+                  No fixtures loaded yet for this gameweek.
+                </div>
+              ) : viewedFixtures.map((f, i) => {
                 const pick = pickFor(f.id)
                 const locked = isLocked(f)
                 return (
-                  <div key={f.id} style={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 3, padding: 12 }}>
+                  <div key={f.id} style={{ padding: 12, borderBottom: i !== viewedFixtures.length - 1 ? '1px solid var(--border)' : 'none' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                       <span className="mono" style={{ color: 'var(--muted2)', fontSize: 12 }}>{String(i + 1).padStart(2, '0')}</span>
                       {f.result ? (
