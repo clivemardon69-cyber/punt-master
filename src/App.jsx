@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { Trophy, Users, Plus, LogIn, RefreshCw, Stamp, Trash2, UserMinus, ChevronLeft, ChevronDown, Flame, Target, Compass, Award, Check, Pencil } from 'lucide-react'
+import { Trophy, Users, Plus, LogIn, RefreshCw, Stamp, Trash2, UserMinus, ChevronLeft, ChevronRight, ChevronDown, Target, Award, Check, Pencil } from 'lucide-react'
 import { supabase } from './supabaseClient'
 import AdBoard from './AdBoard'
 import BigScreen from './BigScreen'
+import StatsPanel from './StatsPanel'
 
 // 2026/27 Premier League — 17 sides who stayed up plus Coventry, Hull City
 // and Ipswich Town, promoted up in place of Burnley, West Ham and Wolves.
@@ -605,6 +606,62 @@ export default function App() {
   }
   const myForm = computePlayerForm(name)
 
+  // Per-gameweek accuracy & points — same decided-picks data as
+  // computePlayerForm above, just grouped by gameweek instead of
+  // collapsed into one season-wide number. Powers the Stats tab's charts.
+  function computeGwBreakdown(playerName) {
+    const myPicks = predictions.filter(p => p.member_name === playerName)
+    return gameweeks
+      .map(gw => {
+        const decided = myPicks
+          .map(p => ({ pick: p, fixture: fixtures.find(f => f.id === p.fixture_id) }))
+          .filter(x => x.fixture && x.fixture.gameweek_id === gw.id && x.fixture.result)
+        if (!decided.length) return null
+        const correct = decided.filter(x => x.fixture.result === x.pick.pick)
+        const oddsMap = f => ({ H: f.odds_home, D: f.odds_draw, A: f.odds_away })
+        const points = correct.reduce((sum, x) => sum + oddsMap(x.fixture)[x.pick.pick], 0)
+        return {
+          gwNumber: gw.number,
+          decided: decided.length,
+          correct: correct.length,
+          accuracy: Math.round((correct.length / decided.length) * 100),
+          points: Math.round(points * 10) / 10,
+        }
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.gwNumber - b.gwNumber)
+  }
+  const gwBreakdown = computeGwBreakdown(name)
+
+  // Hit rate grouped by the same favourite/balanced/underdog odds bands
+  // the "risk profile" archetype uses, so the Stats tab can show which
+  // kind of pick actually pays off rather than just naming a style.
+  function computeProfileBreakdown(playerName) {
+    const tiers = [
+      { tier: 'Favourite Backer', test: o => o < 2.2 },
+      { tier: 'Balanced Picker', test: o => o >= 2.2 && o <= 4 },
+      { tier: 'Underdog Hunter', test: o => o > 4 },
+    ]
+    const decided = predictions
+      .filter(p => p.member_name === playerName)
+      .map(p => ({ pick: p, fixture: fixtures.find(f => f.id === p.fixture_id) }))
+      .filter(x => x.fixture && x.fixture.result)
+    return tiers.map(({ tier, test }) => {
+      const rows = decided.filter(x => {
+        const odds = { H: x.fixture.odds_home, D: x.fixture.odds_draw, A: x.fixture.odds_away }[x.pick.pick]
+        return odds != null && test(odds)
+      })
+      const correct = rows.filter(x => x.fixture.result === x.pick.pick).length
+      return {
+        tier,
+        decided: rows.length,
+        correct,
+        accuracy: rows.length ? Math.round((correct / rows.length) * 100) : null,
+      }
+    })
+  }
+  const profileBreakdown = computeProfileBreakdown(name)
+
   // ---------- render: resuming ----------
   if (resuming) {
     return (
@@ -761,7 +818,7 @@ export default function App() {
     }
   }
   const isAdmin = name.trim() === league.admin_name
-  const visibleTabs = isAdmin ? ['picks', 'table', 'admin'] : ['picks', 'table']
+  const visibleTabs = isAdmin ? ['picks', 'table', 'stats', 'admin'] : ['picks', 'table', 'stats']
 
   return (
     <>
@@ -816,7 +873,7 @@ export default function App() {
               borderRadius: 3, border: 'none', background: tab === t ? 'var(--gold)' : 'transparent',
               color: tab === t ? 'var(--bg)' : 'var(--muted)'
             }}>
-              {t === 'picks' ? 'Gameweek' : t === 'table' ? 'Standings' : 'Admin'}
+              {t === 'picks' ? 'Gameweek' : t === 'table' ? 'Standings' : t === 'stats' ? 'Stats' : 'Admin'}
             </button>
           ))}
         </div>
@@ -825,27 +882,21 @@ export default function App() {
           <>
           {error && <p style={{ color: 'var(--red)', fontSize: 12, marginBottom: 12 }}>{error}</p>}
 
-          {[myForm.streak >= 2, myForm.accuracy !== null, !!myForm.profile].filter(Boolean).length >= 2 && (
-            <div style={{
-              display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16,
-              background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 3, padding: '10px 12px'
-            }}>
-              {myForm.streak >= 2 && (
-                <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--gold)' }}>
-                  <Flame size={13} /> {myForm.streak}-pick streak
-                </span>
-              )}
-              {myForm.accuracy !== null && (
-                <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--data)' }}>
-                  <Target size={13} /> {myForm.accuracy}% accuracy
-                </span>
-              )}
-              {myForm.profile && (
-                <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--muted)' }}>
-                  <Compass size={13} /> {myForm.profile}
-                </span>
-              )}
-            </div>
+          {(myForm.streak >= 2 || myForm.accuracy !== null || !!myForm.profile) && (
+            <button
+              onClick={() => setTab('stats')}
+              style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                marginBottom: 16, background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 3,
+                padding: '10px 12px', color: 'var(--text)', cursor: 'pointer', textAlign: 'left',
+              }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--muted)' }}>
+                <Target size={13} style={{ color: 'var(--data)', flexShrink: 0 }} />
+                Your stats{myForm.accuracy !== null ? ` — ${myForm.accuracy}% accuracy` : ''}{myForm.streak >= 2 ? `, ${myForm.streak}-pick streak` : ''}
+              </span>
+              <ChevronRight size={14} style={{ color: 'var(--muted)', flexShrink: 0 }} />
+            </button>
           )}
 
           {gameweeks.length > 0 && (
@@ -997,6 +1048,10 @@ export default function App() {
             </div>
           )}
           </>
+        )}
+
+        {tab === 'stats' && (
+          <StatsPanel myForm={myForm} gwBreakdown={gwBreakdown} profileBreakdown={profileBreakdown} />
         )}
 
         {tab === 'table' && (
