@@ -804,6 +804,13 @@ export default function App() {
   const myPicks = predictions.filter(p => p.member_name === name)
   const pickFor = (fixtureId) => myPicks.find(p => p.fixture_id === fixtureId)?.pick
 
+  // Picks still needed for the live current gameweek — deliberately
+  // separate from confirmPicks' check on viewedFixtures, which follows
+  // whatever gameweek the player happens to be browsing. This one always
+  // tracks the real current gameweek, so the reminder banner below is
+  // accurate no matter which tab or gameweek is on screen.
+  const missingPicksNow = currentFixtures.filter(f => !isLocked(f) && !pickFor(f.id))
+
   // Every pick already saves the instant it's clicked — this button
   // doesn't do any saving itself, it just gives a clear, deliberate
   // "yes, they're really in" confirmation, and names exactly what's
@@ -857,6 +864,25 @@ export default function App() {
           <div style={{ background: 'rgba(224,120,86,0.12)', border: '1px solid var(--red)', borderRadius: 3, padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <span style={{ color: 'var(--red)', fontSize: 12 }}>{loadError}</span>
             <button onClick={refresh} style={{ flexShrink: 0, background: 'var(--red)', color: 'var(--bg)', border: 'none', borderRadius: 3, padding: '6px 12px', fontSize: 12, fontWeight: 700 }}>Retry</button>
+          </div>
+        </div>
+      )}
+
+      {gameweek && missingPicksNow.length > 0 && (
+        <div style={{ maxWidth: 480, margin: '16px auto 0', padding: '0 20px' }}>
+          <div style={{
+            background: 'rgba(201,162,39,0.12)', border: '1px solid var(--gold)', borderRadius: 3, padding: 12,
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+          }}>
+            <span style={{ color: 'var(--text)', fontSize: 12, lineHeight: 1.4 }}>
+              <strong style={{ color: 'var(--gold)' }}>{missingPicksNow.length}</strong> pick{missingPicksNow.length !== 1 ? 's' : ''} still needed for Gameweek {gameweek.number} — locks {LOCK_MINUTES_BEFORE_KICKOFF} minutes before each kick-off.
+            </span>
+            <button
+              onClick={() => { setTab('picks'); setViewedGwNumber(null) }}
+              style={{ flexShrink: 0, background: 'var(--gold)', color: 'var(--bg)', border: 'none', borderRadius: 3, padding: '6px 12px', fontSize: 12, fontWeight: 700 }}
+            >
+              Pick now
+            </button>
           </div>
         </div>
       )}
@@ -1148,32 +1174,36 @@ export default function App() {
                 )
               })}
             </div>
-            <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 6, color: 'var(--muted)', fontSize: 12 }}>
-              <Users size={13} /> {members.filter(isActiveMember).length} active of {members.length} member{members.length !== 1 ? 's' : ''}
-            </div>
+            <details style={{ marginTop: 12 }}>
+              <summary style={{ cursor: 'pointer', color: 'var(--muted)', fontSize: 12 }}>
+                <Users size={13} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                {currentFixtures.length > 0
+                  ? `${members.filter(m => hasCompletedPicks(m.name)).length} of ${members.length} picked this gameweek · ${members.filter(isActiveMember).length} active`
+                  : `${members.filter(isActiveMember).length} active of ${members.length} member${members.length !== 1 ? 's' : ''}`}
+              </summary>
 
-            {members.length > 0 && (
-              <div style={{ marginTop: 20 }}>
-                <div className="mono" style={{ fontSize: 10, textTransform: 'uppercase', color: 'var(--muted)', marginBottom: 8 }}>Members</div>
-                <div style={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 3, overflow: 'hidden' }}>
-                  {members.map((m, i) => (
-                    <div key={m.id} style={{
-                      display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 16px', fontSize: 13,
-                      borderBottom: i !== members.length - 1 ? '1px solid var(--border)' : 'none'
-                    }}>
-                      <span>{m.name}{m.team && <span style={{ fontSize: 11, color: 'var(--muted2)', marginLeft: 6 }}>· {m.team}</span>}</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {hasCompletedPicks(m.name) && <Check size={14} color="var(--data)" title="Picks in for this gameweek" />}
-                        {!isActiveMember(m) && <span className="mono" style={{ fontSize: 9, color: 'var(--muted2)', textTransform: 'uppercase' }}>inactive</span>}
-                      </span>
-                    </div>
-                  ))}
+              {members.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <div style={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 3, overflow: 'hidden' }}>
+                    {members.map((m, i) => (
+                      <div key={m.id} style={{
+                        display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 16px', fontSize: 13,
+                        borderBottom: i !== members.length - 1 ? '1px solid var(--border)' : 'none'
+                      }}>
+                        <span>{m.name}{m.team && <span style={{ fontSize: 11, color: 'var(--muted2)', marginLeft: 6 }}>· {m.team}</span>}</span>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {hasCompletedPicks(m.name) && <Check size={14} color="var(--data)" title="Picks in for this gameweek" />}
+                          {!isActiveMember(m) && <span className="mono" style={{ fontSize: 9, color: 'var(--muted2)', textTransform: 'uppercase' }}>inactive</span>}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <p style={{ fontSize: 10, color: 'var(--muted2)', marginTop: 6 }}>
+                    A tick means their picks are in for this gameweek — picks themselves stay hidden until each match kicks off. Nudge anyone who's missing theirs before kick-off.
+                  </p>
                 </div>
-                <p style={{ fontSize: 10, color: 'var(--muted2)', marginTop: 6 }}>
-                  A tick means their picks are in for this gameweek — picks themselves stay hidden until each match kicks off.
-                </p>
-              </div>
-            )}
+              )}
+            </details>
 
             {motmLeaderboard.length > 0 && (
               <div style={{ marginTop: 20 }}>
