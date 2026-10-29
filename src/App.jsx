@@ -250,9 +250,21 @@ export default function App() {
 
       const fixtureIds = (fx || []).map(f => f.id)
       if (fixtureIds.length) {
-        const { data: preds, error: predsErr } = await supabase.rpc('get_predictions', { p_fixture_ids: fixtureIds })
-        if (predsErr) { setLoadError('Could not load predictions. ' + predsErr.message); return }
-        setPredictions(preds || [])
+        // Supabase only returns 1,000 rows per request, so fetch picks in
+        // pages until we have them all — otherwise newer picks silently
+        // go missing once a league passes 1,000 predictions in total.
+        const PAGE = 1000
+        let preds = []
+        for (let from = 0; ; from += PAGE) {
+          const { data: page, error: predsErr } = await supabase
+            .rpc('get_predictions', { p_fixture_ids: fixtureIds })
+            .order('id')
+            .range(from, from + PAGE - 1)
+          if (predsErr) { setLoadError('Could not load predictions. ' + predsErr.message); return }
+          preds = preds.concat(page || [])
+          if (!page || page.length < PAGE) break
+        }
+        setPredictions(preds)
       } else {
         setPredictions([])
       }
