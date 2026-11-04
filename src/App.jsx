@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { Trophy, Users, Plus, LogIn, RefreshCw, Stamp, Trash2, UserMinus, ChevronLeft, ChevronDown, Award, Check, Pencil } from 'lucide-react'
 import { supabase } from './supabaseClient'
 import AdBoard from './AdBoard'
@@ -192,6 +192,8 @@ export default function App() {
 
     setAdminPin(pin)
     rememberPlayer(name.trim(), team, pin, code, password.trim())
+    setName(name.trim())
+    setPassword(password.trim())
     setError('')
     setLeague(leagueRow)
     setStage('league')
@@ -219,6 +221,8 @@ export default function App() {
     if (joinErr) { setError(joinErr.message); setBusy(false); return }
 
     rememberPlayer(name.trim(), team, adminPin, code, password.trim())
+    setName(name.trim())
+    setPassword(password.trim())
     setError('')
     setLeague(leagueRow)
     setStage('league')
@@ -229,49 +233,62 @@ export default function App() {
   // Loads every gameweek's fixtures/predictions for the league (not just the
   // current one) so season-long standings and Manager of the Month have the
   // full picture. `gameweek` is still just the latest one, for picks/admin.
+  // Every load gets a ticket number. Only the most recent load is allowed to
+  // update the screen, and saving a pick cancels any load that was already
+  // in flight. Without this, a slow load that started *before* a pick was
+  // saved could finish *after* it and overwrite the screen with old data —
+  // which is exactly what made selections flash up and then disappear.
+  const loadSeq = useRef(0)
+
   const loadLeagueData = useCallback(async (leagueRow) => {
     if (!leagueRow) return
+    const mySeq = ++loadSeq.current
+    const isStale = () => mySeq !== loadSeq.current
+
     const { data: mem, error: memErr } = await supabase.rpc('get_members', { p_league_id: leagueRow.id })
+    if (isStale()) return
     if (memErr) { setLoadError('Could not load members. ' + memErr.message); return }
-    setMembers(mem || [])
 
     // get_gameweeks() already orders newest-first server-side.
     const { data: gws, error: gwsErr } = await supabase.rpc('get_gameweeks', { p_league_id: leagueRow.id })
+    if (isStale()) return
     if (gwsErr) { setLoadError('Could not load gameweeks. ' + gwsErr.message); return }
-    const currentGw = gws && gws[0]
-    setGameweek(currentGw || null)
-    setGameweeks(gws || [])
 
+    let fx = []
+    let preds = []
     const gwIds = (gws || []).map(g => g.id)
     if (gwIds.length) {
-      const { data: fx, error: fxErr } = await supabase.rpc('get_fixtures', { p_gameweek_ids: gwIds })
+      const { data: fxData, error: fxErr } = await supabase.rpc('get_fixtures', { p_gameweek_ids: gwIds })
+      if (isStale()) return
       if (fxErr) { setLoadError('Could not load fixtures. ' + fxErr.message); return }
-      setFixtures(fx || [])
+      fx = fxData || []
 
-      const fixtureIds = (fx || []).map(f => f.id)
+      const fixtureIds = fx.map(f => f.id)
       if (fixtureIds.length) {
         // Supabase only returns 1,000 rows per request, so fetch picks in
         // pages until we have them all — otherwise newer picks silently
         // go missing once a league passes 1,000 predictions in total.
         const PAGE = 1000
-        let preds = []
         for (let from = 0; ; from += PAGE) {
           const { data: page, error: predsErr } = await supabase
             .rpc('get_predictions', { p_fixture_ids: fixtureIds })
             .order('id')
             .range(from, from + PAGE - 1)
+          if (isStale()) return
           if (predsErr) { setLoadError('Could not load predictions. ' + predsErr.message); return }
           preds = preds.concat(page || [])
           if (!page || page.length < PAGE) break
         }
-        setPredictions(preds)
-      } else {
-        setPredictions([])
       }
-    } else {
-      setFixtures([])
-      setPredictions([])
     }
+
+    // Everything arrived and nothing newer has happened since — apply it
+    // all in one go so the screen never shows a half-updated mix.
+    setMembers(mem || [])
+    setGameweek((gws && gws[0]) || null)
+    setGameweeks(gws || [])
+    setFixtures(fx)
+    setPredictions(preds)
     setLoadError('')
   }, [])
 
@@ -284,16 +301,48 @@ export default function App() {
   }
 
   // ---------- picks ----------
-  async function submitPick(fixtureId, pick) {
+  // Picks are sent one at a time, in the order they were tapped, so a quick
+  // "Home… no, Away" can never reach the database in the wrong order.
+  const pickQueue = useRef(Promise.resolve())
+
+  function setMyPickLocally(fixtureId, pick, savedRow) {
+    const me = name.trim()
+    setPredictions(prev => {
+      const others = prev.filter(p => !(p.fixture_id === fixtureId && p.member_name === me))
+      if (!pick) return others
+      const existing = prev.find(p => p.fixture_id === fixtureId && p.member_name === me)
+      return [...others, savedRow || { ...(existing || {}), id: existing?.id || `pending-${fixtureId}`, fixture_id: fixtureId, member_name: me, pick }]
+    })
+  }
+
+  function submitPick(fixtureId, pick) {
     const fixture = fixtures.find(f => f.id === fixtureId)
     if (isLocked(fixture)) return // belt & braces — button should already be disabled
-    const { error: pickErr } = await supabase.rpc('submit_prediction', {
-      p_league_id: league.id, p_name: name, p_password: password, p_fixture_id: fixtureId, p_pick: pick,
-    })
-    if (pickErr) { setError(pickErr.message); return }
+    const me = name.trim()
+    const previousPick = predictions.find(p => p.fixture_id === fixtureId && p.member_name === me)?.pick || null
+
+    // Show the selection straight away, and stop any load already in
+    // flight from overwriting it with older data.
+    loadSeq.current++
+    setMyPickLocally(fixtureId, pick)
     setError('')
     setConfirmMsg(null)
-    await refresh()
+
+    pickQueue.current = pickQueue.current.then(async () => {
+      const { data: saved, error: pickErr } = await supabase.rpc('submit_prediction', {
+        p_league_id: league.id, p_name: me, p_password: password.trim(), p_fixture_id: fixtureId, p_pick: pick,
+      })
+      loadSeq.current++ // anything loaded before this save finished is now out of date
+      if (pickErr) {
+        setMyPickLocally(fixtureId, previousPick)
+        setError(`Your pick for ${fixture ? `${fixture.home} v ${fixture.away}` : 'that match'} was NOT saved: ${pickErr.message}`)
+        return
+      }
+      if (saved && saved.fixture_id) setMyPickLocally(fixtureId, saved.pick, saved)
+    }).catch(err => {
+      setMyPickLocally(fixtureId, previousPick)
+      setError(`Your pick was NOT saved — please check your connection and try again. (${err?.message || err})`)
+    })
   }
 
   // ---------- admin ----------
@@ -818,7 +867,7 @@ export default function App() {
   const standings = standingsView === 'season'
     ? seasonStandings
     : computeStandings(f => f.kickoff && monthKey(new Date(f.kickoff)) === standingsView)
-  const myPicks = predictions.filter(p => p.member_name === name)
+  const myPicks = predictions.filter(p => p.member_name === name.trim())
   const pickFor = (fixtureId) => myPicks.find(p => p.fixture_id === fixtureId)?.pick
 
   // Picks still needed for the live current gameweek — deliberately
