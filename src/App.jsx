@@ -853,7 +853,10 @@ export default function App() {
   // nothing at all when not, rather than calling anyone out.
   function hasCompletedPicks(memberName) {
     if (!currentFixtures.length) return false
-    return currentFixtures.every(f => predictions.some(p => p.fixture_id === f.id && p.member_name === memberName))
+    const picked = f => predictions.some(p => p.fixture_id === f.id && p.member_name === memberName)
+    // Locked games can't be picked any more, so they don't count against the tick —
+    // but they must have at least one pick in, so a no-show doesn't get a tick by default.
+    return currentFixtures.every(f => picked(f) || isLocked(f)) && currentFixtures.some(picked)
   }
 
   // Which gameweek the Gameweek tab is showing — defaults to the current
@@ -882,7 +885,7 @@ export default function App() {
   // "yes, they're really in" confirmation, and names exactly what's
   // still missing if anything is, rather than a vague reassurance.
   function confirmPicks() {
-    const missing = viewedFixtures.filter(f => !f.result && !pickFor(f.id))
+    const missing = viewedFixtures.filter(f => !isLocked(f) && !pickFor(f.id)) // locked games can no longer be picked, so never count them as missing
     if (missing.length === 0) {
       const line = CONFIRM_MESSAGES[Math.floor(Math.random() * CONFIRM_MESSAGES.length)](viewedGw?.number)
       setConfirmMsg({ ok: true, text: line })
