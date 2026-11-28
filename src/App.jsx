@@ -884,6 +884,11 @@ export default function App() {
   // doesn't do any saving itself, it just gives a clear, deliberate
   // "yes, they're really in" confirmation, and names exactly what's
   // still missing if anything is, rather than a vague reassurance.
+  // True once every game in the viewed gameweek that can still be picked has a pick —
+  // switches the button to "Picks confirmed" so players can see they're done at a glance.
+  const openViewedFixtures = viewedFixtures.filter(f => !isLocked(f))
+  const allOpenPicked = openViewedFixtures.length > 0 && openViewedFixtures.every(f => pickFor(f.id))
+
   function confirmPicks() {
     const missing = viewedFixtures.filter(f => !isLocked(f) && !pickFor(f.id)) // locked games can no longer be picked, so never count them as missing
     if (missing.length === 0) {
@@ -1106,8 +1111,13 @@ export default function App() {
                 className="btn-outline"
                 style={{ width: '100%', display: 'flex', justifyContent: 'center', gap: 8, alignItems: 'center' }}
               >
-                Confirm my picks
+                {allOpenPicked ? '✓ Picks confirmed' : 'Confirm my picks'}
               </button>
+              {allOpenPicked && (
+                <p style={{ fontSize: 12, marginTop: 8, color: 'var(--muted)', textAlign: 'center' }}>
+                  Changed your mind? Tap a different pick — it saves straight away until {LOCK_MINUTES_BEFORE_KICKOFF} minutes before kick-off.
+                </p>
+              )}
               {confirmMsg && (
                 <p style={{ fontSize: 12, marginTop: 10, color: confirmMsg.ok ? 'var(--data)' : 'var(--red)' }}>
                   {confirmMsg.text}
