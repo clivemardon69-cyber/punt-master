@@ -85,6 +85,7 @@ export default function App() {
   const [newLeaguePin, setNewLeaguePin] = useState('')
   const [error, setError] = useState('')
   const [confirmMsg, setConfirmMsg] = useState(null) // { ok: bool, text: string } — "Confirm my picks" button result
+  const [pickChanged, setPickChanged] = useState(false) // a pick was swapped since the last confirm — button asks them to confirm the change
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -327,6 +328,7 @@ export default function App() {
     setMyPickLocally(fixtureId, pick)
     setError('')
     setConfirmMsg(null)
+    if (previousPick && previousPick !== pick) setPickChanged(true)
 
     pickQueue.current = pickQueue.current.then(async () => {
       const { data: saved, error: pickErr } = await supabase.rpc('submit_prediction', {
@@ -894,6 +896,7 @@ export default function App() {
     if (missing.length === 0) {
       const line = CONFIRM_MESSAGES[Math.floor(Math.random() * CONFIRM_MESSAGES.length)](viewedGw?.number)
       setConfirmMsg({ ok: true, text: line })
+      setPickChanged(false)
     } else {
       setConfirmMsg({ ok: false, text: `Still missing a pick for: ${missing.map(f => `${f.home} v ${f.away}`).join(', ')}` })
     }
@@ -1109,13 +1112,18 @@ export default function App() {
               <button
                 onClick={confirmPicks}
                 className="btn-outline"
-                style={{ width: '100%', display: 'flex', justifyContent: 'center', gap: 8, alignItems: 'center' }}
+                style={{
+                  width: '100%', display: 'flex', justifyContent: 'center', gap: 8, alignItems: 'center',
+                  ...(allOpenPicked && pickChanged ? { background: 'var(--gold)', color: 'var(--bg)', borderColor: 'var(--gold)' } : {}),
+                }}
               >
-                {allOpenPicked ? '✓ Picks confirmed' : 'Confirm my picks'}
+                {!allOpenPicked ? 'Confirm my picks' : pickChanged ? 'Confirm my change' : '✓ Picks confirmed'}
               </button>
-              {allOpenPicked && (
+              {allOpenPicked && !confirmMsg && (
                 <p style={{ fontSize: 12, marginTop: 8, color: 'var(--muted)', textAlign: 'center' }}>
-                  Changed your mind? Tap a different pick — it saves straight away until {LOCK_MINUTES_BEFORE_KICKOFF} minutes before kick-off.
+                  {pickChanged
+                    ? 'Your new pick is saved — tap the button to confirm the change.'
+                    : `Changed your mind? Tap a different pick — it saves straight away until ${LOCK_MINUTES_BEFORE_KICKOFF} minutes before kick-off.`}
                 </p>
               )}
               {confirmMsg && (
