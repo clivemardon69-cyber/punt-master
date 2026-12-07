@@ -85,6 +85,7 @@ export default function App() {
   const [newLeaguePin, setNewLeaguePin] = useState('')
   const [error, setError] = useState('')
   const [confirmMsg, setConfirmMsg] = useState(null) // { ok: bool, text: string } — "Confirm my picks" button result
+  const [pendingConfirm, setPendingConfirm] = useState(false) // picks made this visit that haven't been confirmed yet — makes the button pulse
   const [pickChanged, setPickChanged] = useState(false) // a pick was swapped since the last confirm — button asks them to confirm the change
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -328,6 +329,7 @@ export default function App() {
     setMyPickLocally(fixtureId, pick)
     setError('')
     setConfirmMsg(null)
+    setPendingConfirm(true)
     if (previousPick && previousPick !== pick) setPickChanged(true)
 
     pickQueue.current = pickQueue.current.then(async () => {
@@ -355,6 +357,38 @@ export default function App() {
   const [fxOddsD, setFxOddsD] = useState('')
   const [fxOddsA, setFxOddsA] = useState('')
 
+  // Which fixture the Admin form is editing (null = adding a new one).
+  const [editingFixtureId, setEditingFixtureId] = useState(null)
+  const fixtureFormRef = useRef(null)
+
+  // ISO time -> the "YYYY-MM-DDTHH:mm" local format a datetime-local box needs.
+  function toLocalInput(iso) {
+    if (!iso) return ''
+    const d = new Date(iso)
+    const pad = n => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
+
+  function clearFixtureForm() {
+    setFxHome(''); setFxAway('')
+    setFxOddsH(''); setFxOddsD(''); setFxOddsA(''); setFxKickoff('')
+  }
+
+  function startEditFixture(f) {
+    setEditingFixtureId(f.id)
+    setFxHome(f.home); setFxAway(f.away)
+    setFxKickoff(toLocalInput(f.kickoff))
+    setFxOddsH(String(f.odds_home ?? '')); setFxOddsD(String(f.odds_draw ?? '')); setFxOddsA(String(f.odds_away ?? ''))
+    setError('')
+    setTimeout(() => fixtureFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0)
+  }
+
+  function cancelEditFixture() {
+    setEditingFixtureId(null)
+    clearFixtureForm()
+    setError('')
+  }
+
   async function addFixture() {
     if (!fxHome || !fxAway) { setError('Please pick both teams.'); return }
     if (!fxOddsH || !fxOddsD || !fxOddsA) { setError('Enter all three odds.'); return }
@@ -365,6 +399,38 @@ export default function App() {
     }
     if (!fxKickoff) { setError('Enter the kick-off date and time.'); return }
     if (!adminPin) { setError('Enter the admin PIN below first.'); return }
+    if (fxHome === fxAway) { setError('Please pick two different teams.'); return }
+
+    if (editingFixtureId) {
+      const original = fixtures.find(f => f.id === editingFixtureId)
+      const pickCountForFixture = predictions.filter(p => p.fixture_id === editingFixtureId).length
+      const teamsChanged = original && (original.home !== fxHome || original.away !== fxAway)
+      if (teamsChanged && pickCountForFixture > 0 &&
+          !window.confirm(`${pickCountForFixture} pick${pickCountForFixture !== 1 ? 's have' : ' has'} already been made on this match. Changing the teams keeps those picks (Home/Draw/Away) but they'll now apply to ${fxHome} v ${fxAway}. Carry on?`)) return
+      const { error: upErr } = await supabase.rpc('admin_update_fixture', {
+        p_league_id: league.id,
+        p_pin: adminPin,
+        p_fixture_id: editingFixtureId,
+        p_home: fxHome, p_away: fxAway,
+        p_kickoff: new Date(fxKickoff).toISOString(),
+        p_odds_home: parseFloat(fxOddsH),
+        p_odds_draw: parseFloat(fxOddsD),
+        p_odds_away: parseFloat(fxOddsA),
+      })
+      if (upErr) {
+        setError(/admin_update_fixture/.test(upErr.message)
+          ? 'Editing needs a one-off database update (supabase-migration-13.sql) — ask Claude.'
+          : upErr.message)
+        return
+      }
+      setEditingFixtureId(null)
+      clearFixtureForm()
+      setError('')
+      rememberPlayer(name.trim(), team, adminPin, league.code, password)
+      await refresh()
+      return
+    }
+
     const { error: fxErr } = await supabase.rpc('admin_add_fixture', {
       p_league_id: league.id,
       p_pin: adminPin,
@@ -861,6 +927,39 @@ export default function App() {
     return currentFixtures.every(f => picked(f) || isLocked(f)) && currentFixtures.some(picked)
   }
 
+  // How many of the current gameweek's games this member has picked.
+  function pickCount(memberName) {
+    return currentFixtures.filter(f => predictions.some(p => p.fixture_id === f.id && p.member_name === memberName)).length
+  }
+
+  // Pick status for the current gameweek: 'done', 'partial' or 'none'.
+  function pickStatus(memberName) {
+    if (hasCompletedPicks(memberName)) return 'done'
+    return pickCount(memberName) > 0 ? 'partial' : 'none'
+  }
+
+  // Small coloured label showing a member's pick status, e.g. "✓ 10/10", "6/10", "No picks".
+  function PickBadge({ memberName }) {
+    if (!currentFixtures.length) return null
+    const status = pickStatus(memberName)
+    const count = pickCount(memberName)
+    const colour = status === 'done' ? 'var(--data)' : status === 'partial' ? 'var(--gold)' : 'var(--red)'
+    return (
+      <span className="mono" style={{
+        display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, fontWeight: 700, textTransform: 'uppercase',
+        color: colour, border: `1px solid ${colour}`, borderRadius: 3, padding: '2px 6px', whiteSpace: 'nowrap'
+      }}>
+        {status === 'done' && <Check size={11} />}
+        {status === 'none' ? 'No picks' : `${count}/${currentFixtures.length}`}
+      </span>
+    )
+  }
+
+  function formatWhen(iso) {
+    if (!iso) return ''
+    return new Date(iso).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  }
+
   // Which gameweek the Gameweek tab is showing — defaults to the current
   // one, but a player can look back at any past round, Super 6-style.
   const viewedGw = viewedGwNumber === null ? gameweek : (gameweeks.find(g => g.number === viewedGwNumber) || gameweek)
@@ -897,6 +996,7 @@ export default function App() {
       const line = CONFIRM_MESSAGES[Math.floor(Math.random() * CONFIRM_MESSAGES.length)](viewedGw?.number)
       setConfirmMsg({ ok: true, text: line })
       setPickChanged(false)
+      setPendingConfirm(false)
     } else {
       setConfirmMsg({ ok: false, text: `Still missing a pick for: ${missing.map(f => `${f.home} v ${f.away}`).join(', ')}` })
     }
@@ -947,21 +1047,44 @@ export default function App() {
         </div>
       )}
 
-      {gameweek && missingPicksNow.length > 0 && (
+      {gameweek && missingPicksNow.length > 0 && (() => {
+        const noneYet = currentFixtures.every(f => !pickFor(f.id))
+        const colour = noneYet ? 'var(--red)' : 'var(--gold)'
+        const firstKickoff = missingPicksNow.find(f => f.kickoff)?.kickoff
+        const nextLock = firstKickoff ? new Date(new Date(firstKickoff).getTime() - LOCK_MINUTES_BEFORE_KICKOFF * 60 * 1000) : null
+        return (
+          <div style={{ maxWidth: 480, margin: '16px auto 0', padding: '0 20px' }}>
+            <div style={{
+              background: noneYet ? 'rgba(224,120,86,0.15)' : 'rgba(201,162,39,0.12)', border: `2px solid ${colour}`, borderRadius: 3, padding: 14,
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+            }}>
+              <span style={{ color: 'var(--text)', fontSize: 13, lineHeight: 1.45 }}>
+                <strong style={{ color: colour, fontSize: 15, display: 'block', marginBottom: 2 }}>
+                  {noneYet
+                    ? `You haven't made any Gameweek ${gameweek.number} picks yet`
+                    : `${missingPicksNow.length} Gameweek ${gameweek.number} pick${missingPicksNow.length !== 1 ? 's' : ''} still needed`}
+                </strong>
+                {nextLock ? `Next game locks ${formatWhen(nextLock.toISOString())}.` : `Games lock ${LOCK_MINUTES_BEFORE_KICKOFF} minutes before kick-off.`}
+              </span>
+              <button
+                onClick={() => { setTab('picks'); setViewedGwNumber(null) }}
+                style={{ flexShrink: 0, background: colour, color: 'var(--bg)', border: 'none', borderRadius: 3, padding: '8px 14px', fontSize: 13, fontWeight: 700 }}
+              >
+                Pick now
+              </button>
+            </div>
+          </div>
+        )
+      })()}
+
+      {gameweek && missingPicksNow.length === 0 && currentFixtures.some(f => pickFor(f.id)) && (
         <div style={{ maxWidth: 480, margin: '16px auto 0', padding: '0 20px' }}>
           <div style={{
-            background: 'rgba(201,162,39,0.12)', border: '1px solid var(--gold)', borderRadius: 3, padding: 12,
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+            background: 'rgba(127,224,174,0.10)', border: '1px solid var(--data)', borderRadius: 3, padding: '10px 12px',
+            display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text)'
           }}>
-            <span style={{ color: 'var(--text)', fontSize: 12, lineHeight: 1.4 }}>
-              <strong style={{ color: 'var(--gold)' }}>{missingPicksNow.length}</strong> pick{missingPicksNow.length !== 1 ? 's' : ''} still needed for Gameweek {gameweek.number} — locks {LOCK_MINUTES_BEFORE_KICKOFF} minutes before each kick-off.
-            </span>
-            <button
-              onClick={() => { setTab('picks'); setViewedGwNumber(null) }}
-              style={{ flexShrink: 0, background: 'var(--gold)', color: 'var(--bg)', border: 'none', borderRadius: 3, padding: '6px 12px', fontSize: 12, fontWeight: 700 }}
-            >
-              Pick now
-            </button>
+            <Check size={16} color="var(--data)" />
+            <span>Your <strong>Gameweek {gameweek.number}</strong> picks are in ({currentFixtures.filter(f => pickFor(f.id)).length}/{currentFixtures.length}).</span>
           </div>
         </div>
       )}
@@ -1111,18 +1234,20 @@ export default function App() {
             <div style={{ marginTop: 16 }}>
               <button
                 onClick={confirmPicks}
-                className="btn-outline"
+                className={`btn-outline${allOpenPicked && pendingConfirm ? ' pulse-confirm' : ''}`}
                 style={{
                   width: '100%', display: 'flex', justifyContent: 'center', gap: 8, alignItems: 'center',
-                  ...(allOpenPicked && pickChanged ? { background: 'var(--gold)', color: 'var(--bg)', borderColor: 'var(--gold)' } : {}),
+                  ...(allOpenPicked && pendingConfirm ? { background: 'var(--gold)', color: 'var(--bg)', borderColor: 'var(--gold)', fontWeight: 700 } : {}),
                 }}
               >
-                {!allOpenPicked ? 'Confirm my picks' : pickChanged ? 'Confirm my change' : '✓ Picks confirmed'}
+                {!allOpenPicked ? 'Confirm my picks' : pickChanged ? 'Confirm my change' : pendingConfirm ? 'Confirm my picks' : '✓ Picks confirmed'}
               </button>
               {allOpenPicked && !confirmMsg && (
                 <p style={{ fontSize: 12, marginTop: 8, color: 'var(--muted)', textAlign: 'center' }}>
                   {pickChanged
                     ? 'Your new pick is saved — tap the button to confirm the change.'
+                    : pendingConfirm
+                    ? 'All picked and saved — tap the button to confirm.'
                     : `Changed your mind? Tap a different pick — it saves straight away until ${LOCK_MINUTES_BEFORE_KICKOFF} minutes before kick-off.`}
                 </p>
               )}
@@ -1251,7 +1376,7 @@ export default function App() {
                 )
               })}
             </div>
-            <details style={{ marginTop: 12 }}>
+            <details open style={{ marginTop: 12 }}>
               <summary style={{ cursor: 'pointer', color: 'var(--muted)', fontSize: 12 }}>
                 <Users size={13} style={{ verticalAlign: 'middle', marginRight: 6 }} />
                 {currentFixtures.length > 0
@@ -1269,14 +1394,14 @@ export default function App() {
                       }}>
                         <span>{m.name}{m.team && <span style={{ fontSize: 11, color: 'var(--muted2)', marginLeft: 6 }}>· {m.team}</span>}</span>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          {hasCompletedPicks(m.name) && <Check size={14} color="var(--data)" title="Picks in for this gameweek" />}
+                          <PickBadge memberName={m.name} />
                           {!isActiveMember(m) && <span className="mono" style={{ fontSize: 9, color: 'var(--muted2)', textTransform: 'uppercase' }}>inactive</span>}
                         </span>
                       </div>
                     ))}
                   </div>
                   <p style={{ fontSize: 10, color: 'var(--muted2)', marginTop: 6 }}>
-                    A tick means their picks are in for this gameweek — picks themselves stay hidden until each match kicks off. Nudge anyone who's missing theirs before kick-off.
+                    Green = all picks in · Gold = some picks in · Red = no picks yet{gameweek ? ` for Gameweek ${gameweek.number}` : ''}. Picks themselves stay hidden until each match kicks off — nudge anyone in red before kick-off.
                   </p>
                 </div>
               )}
@@ -1373,9 +1498,11 @@ export default function App() {
               </div>
             </div>
 
-            <div style={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 3, padding: 16 }}>
+            <div ref={fixtureFormRef} style={{ background: 'var(--panel)', border: `1px solid ${editingFixtureId ? 'var(--gold)' : 'var(--border)'}`, borderRadius: 3, padding: 16, scrollMarginTop: 90 }}>
               <div className="mono" style={{ fontSize: 10, textTransform: 'uppercase', color: 'var(--muted)', marginBottom: 12 }}>
-                Add fixture <span style={{ color: 'var(--gold)' }}>— Gameweek {gameweek?.number ?? '—'}</span>
+                {editingFixtureId
+                  ? <>Edit fixture <span style={{ color: 'var(--gold)' }}>— picks already made are kept</span></>
+                  : <>Add fixture <span style={{ color: 'var(--gold)' }}>— Gameweek {gameweek?.number ?? '—'}</span></>}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
                 <select value={fxHome} onChange={e => setFxHome(e.target.value)}>
@@ -1394,7 +1521,12 @@ export default function App() {
                 <input value={fxOddsD} onChange={e => setFxOddsD(e.target.value)} placeholder="Draw odds" />
                 <input value={fxOddsA} onChange={e => setFxOddsA(e.target.value)} placeholder="Away odds" />
               </div>
-              <button className="btn-gold" style={{ width: '100%' }} onClick={addFixture}>Add fixture</button>
+              <button className="btn-gold" style={{ width: '100%' }} onClick={addFixture}>{editingFixtureId ? 'Save changes' : 'Add fixture'}</button>
+              {editingFixtureId && (
+                <button onClick={cancelEditFixture} style={{ width: '100%', marginTop: 8, fontSize: 12, background: 'none', border: '1px solid var(--border)', color: 'var(--muted)', padding: '8px 0', borderRadius: 3 }}>
+                  Cancel
+                </button>
+              )}
               {error && <p style={{ color: 'var(--red)', fontSize: 12, marginTop: 8 }}>{error}</p>}
             </div>
 
@@ -1421,7 +1553,12 @@ export default function App() {
                   <p style={{ fontSize: 12, color: 'var(--muted2)' }}>No fixtures in this gameweek yet.</p>
                 ) : adminViewedFixtures.map(f => (
                   <div key={f.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14, borderBottom: '1px solid var(--border)', padding: '8px 0' }}>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginRight: 8 }}>{f.home} v {f.away}</span>
+                    <span style={{ overflow: 'hidden', marginRight: 8, minWidth: 0 }}>
+                      <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.home} v {f.away}</span>
+                      <span className="mono" style={{ display: 'block', fontSize: 10, color: 'var(--muted2)' }}>
+                        {f.kickoff ? new Date(f.kickoff).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'No kick-off time'} · {f.odds_home}/{f.odds_draw}/{f.odds_away}
+                      </span>
+                    </span>
                     <div style={{ display: 'flex', gap: 4, flexShrink: 0, alignItems: 'center' }}>
                       {['H', 'D', 'A'].map(r => (
                         <button key={r} onClick={() => setResult(f.id, r)} style={{
@@ -1437,6 +1574,10 @@ export default function App() {
                           color: 'var(--muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12
                         }}>✕</button>
                       )}
+                      <button onClick={() => startEditFixture(f)} title="Edit teams, kick-off or odds" style={{
+                        width: 28, height: 28, borderRadius: 3, border: `1px solid ${editingFixtureId === f.id ? 'var(--gold)' : 'var(--border)'}`, background: 'var(--bg)',
+                        color: editingFixtureId === f.id ? 'var(--gold)' : 'var(--muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginLeft: 4
+                      }}><Pencil size={13} /></button>
                       <button onClick={() => deleteFixture(f.id, `${f.home} v ${f.away}`)} title="Delete fixture" style={{
                         width: 28, height: 28, borderRadius: 3, border: '1px solid var(--border)', background: 'var(--bg)',
                         color: 'var(--red)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginLeft: 4
@@ -1453,7 +1594,18 @@ export default function App() {
                 <p style={{ fontSize: 12, color: 'var(--muted)' }}>No members yet.</p>
               ) : members.map(m => (
                 <div key={m.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14, borderBottom: '1px solid var(--border)', padding: '8px 0' }}>
-                  <span>{m.name}{m.team && <span style={{ fontSize: 11, color: 'var(--muted2)', marginLeft: 6 }}>· {m.team}</span>}</span>
+                  <span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span>{m.name}{m.team && <span style={{ fontSize: 11, color: 'var(--muted2)', marginLeft: 6 }}>· {m.team}</span>}</span>
+                      <PickBadge memberName={m.name} />
+                    </span>
+                    <span style={{ display: 'block', fontSize: 11, color: 'var(--muted2)', marginTop: 2 }}>
+                      {(() => {
+                        const last = predictions.filter(p => p.member_name === m.name && p.created_at).reduce((a, p) => (!a || p.created_at > a ? p.created_at : a), null)
+                        return last ? `Last pick saved ${formatWhen(last)}` : 'No picks saved yet'
+                      })()}
+                    </span>
+                  </span>
                   {m.name !== league.admin_name && (
                     <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                       <button onClick={() => renameMember(m.name)} title="Fix a misspelled name — keeps their picks and points" style={{
